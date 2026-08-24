@@ -4,7 +4,11 @@ Android voice bridge for ChatGPT — speech-to-text, ChatGPT app automation, res
 
 ## Status
 
-The Android bootstrap is in place with Kotlin, Jetpack Compose, a single interaction screen and module boundaries for the MVP. Speech recognition, ChatGPT automation, response compression and text-to-speech are intentionally not implemented yet.
+The Android bootstrap is in place with Kotlin, Jetpack Compose, a single interaction screen and module boundaries for the MVP.
+
+Push-to-talk transcription is functional using Android's speech recognition service. The app requests microphone permission at runtime, shows partial and final transcription, and supports stopping, cancelling, discarding and retrying after readable timeout or recognition errors. Wake-word detection and continuous listening are intentionally out of scope.
+
+ChatGPT automation, response compression and text-to-speech are not implemented yet.
 
 ## Requirements
 
@@ -49,6 +53,12 @@ The UI models the complete MVP pipeline:
 `idle → listening → transcribing → sending → waiting → compressing → speaking → idle`
 
 Any stage may transition to `error`; the error presentation provides a clear retry action.
+
+## Speech providers
+
+The current on-device integration uses Android `SpeechRecognizer` so the push-to-talk flow works without storing a third-party API credential in the app.
+
+Gemini is planned as an optional high-quality transcription and text-to-speech provider. Its API key must live in a secure backend or serverless proxy and must never be embedded in the APK, source code, Gradle properties or `local.properties`. The Android client will send only the audio needed for the active request to that proxy.
 
 ## Public repository safety
 
