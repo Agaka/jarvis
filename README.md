@@ -56,7 +56,7 @@ Any stage may transition to `error`; the error presentation provides a clear ret
 
 ## Speech providers
 
-The current on-device integration uses Android `SpeechRecognizer` so the push-to-talk flow works without storing a third-party API credential in the app.
+The current Android integration uses the system `SpeechRecognizer` so the push-to-talk flow works without storing a third-party API credential in the app.
 
 Gemini is planned as an optional high-quality transcription and text-to-speech provider. Its API key must live in a secure backend or serverless proxy and must never be embedded in the APK, source code, Gradle properties or `local.properties`. The Android client will send only the audio needed for the active request to that proxy.
 

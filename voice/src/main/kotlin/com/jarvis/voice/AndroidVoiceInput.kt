@@ -9,6 +9,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
 
 class AndroidVoiceInput(context: Context) : VoiceInput {
     private val appContext = context.applicationContext
@@ -16,11 +17,10 @@ class AndroidVoiceInput(context: Context) : VoiceInput {
 
     private var recognizer: SpeechRecognizer? = null
     private var currentListener: VoiceInputListener? = null
+    private var sessionGeneration = 0L
 
     override val isRecognitionAvailable: Boolean
-        get() = SpeechRecognizer.isRecognitionAvailable(appContext) ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext))
+        get() = SpeechRecognizer.isRecognitionAvailable(appContext)
 
     override fun start(
         languageTag: String,
@@ -31,16 +31,20 @@ class AndroidVoiceInput(context: Context) : VoiceInput {
             return@onMainThread
         }
 
-        currentListener = listener
-
         runCatching {
-            val activeRecognizer = recognizer ?: createRecognizer().also {
+            currentListener = null
+            releaseRecognizer(cancelFirst = true)
+            val generation = ++sessionGeneration
+            currentListener = listener
+            val activeRecognizer = createRecognizer().also {
                 recognizer = it
-                it.setRecognitionListener(RecognitionCallbacks())
+                it.setRecognitionListener(RecognitionCallbacks(generation))
             }
+            Log.d(TAG, "Starting speech recognition session=$generation")
             activeRecognizer.startListening(createRecognizerIntent(languageTag))
         }.onFailure {
             currentListener = null
+            releaseRecognizer()
             listener.onError(
                 if (it is SecurityException) {
                     VoiceInputError.INSUFFICIENT_PERMISSIONS
@@ -57,26 +61,19 @@ class AndroidVoiceInput(context: Context) : VoiceInput {
     }
 
     override fun cancel() = onMainThread {
+        sessionGeneration++
         currentListener = null
-        runCatching { recognizer?.cancel() }
+        releaseRecognizer(cancelFirst = true)
     }
 
     override fun close() = onMainThread {
+        sessionGeneration++
         currentListener = null
-        recognizer?.cancel()
-        recognizer?.destroy()
-        recognizer = null
+        releaseRecognizer(cancelFirst = true)
     }
 
     private fun createRecognizer(): SpeechRecognizer =
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
-        ) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(appContext)
-        }
+        SpeechRecognizer.createSpeechRecognizer(appContext)
 
     private fun createRecognizerIntent(languageTag: String) =
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -87,6 +84,12 @@ class AndroidVoiceInput(context: Context) : VoiceInput {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                putExtra(
+                    RecognizerIntent.EXTRA_ENABLE_FORMATTING,
+                    RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY,
+                )
+            }
         }
 
     private fun onMainThread(action: () -> Unit) {
@@ -104,47 +107,81 @@ class AndroidVoiceInput(context: Context) : VoiceInput {
             ?.trim()
             ?.takeIf(String::isNotEmpty)
 
-    private fun completeWithError(error: VoiceInputError) {
+    private fun completeWithError(
+        error: VoiceInputError,
+        generation: Long = sessionGeneration,
+    ) {
+        if (generation != sessionGeneration) return
         val listener = currentListener ?: return
         currentListener = null
+        sessionGeneration++
+        releaseRecognizer()
         listener.onError(error)
     }
 
-    private inner class RecognitionCallbacks : RecognitionListener {
+    private fun releaseRecognizer(cancelFirst: Boolean = false) {
+        recognizer?.let { activeRecognizer ->
+            if (cancelFirst) {
+                runCatching { activeRecognizer.cancel() }
+            }
+            runCatching { activeRecognizer.destroy() }
+        }
+        recognizer = null
+    }
+
+    private inner class RecognitionCallbacks(
+        private val generation: Long,
+    ) : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            currentListener?.onReady()
+            Log.d(TAG, "Speech recognition ready session=$generation")
+            listenerForSession()?.onReady()
         }
 
         override fun onBeginningOfSpeech() = Unit
 
         override fun onRmsChanged(rmsdB: Float) {
-            currentListener?.onAudioLevel(rmsdB)
+            listenerForSession()?.onAudioLevel(rmsdB)
         }
 
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
         override fun onEndOfSpeech() {
-            currentListener?.onSpeechEnded()
+            Log.d(TAG, "Speech ended session=$generation")
+            listenerForSession()?.onSpeechEnded()
         }
 
         override fun onError(error: Int) {
-            completeWithError(mapSpeechRecognizerError(error))
+            val mappedError = mapSpeechRecognizerError(error)
+            Log.w(TAG, "Speech recognition failed session=$generation error=$mappedError ($error)")
+            completeWithError(mappedError, generation)
         }
 
         override fun onResults(results: Bundle?) {
+            if (generation != sessionGeneration) return
             val listener = currentListener ?: return
             currentListener = null
-            firstTranscript(results)?.let(listener::onFinalTranscript)
+            sessionGeneration++
+            val transcript = firstTranscript(results)
+            Log.d(TAG, "Speech result session=$generation hasTranscript=${transcript != null}")
+            releaseRecognizer()
+            transcript?.let(listener::onFinalTranscript)
                 ?: listener.onError(VoiceInputError.NO_MATCH)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
             firstTranscript(partialResults)?.let { transcript ->
-                currentListener?.onPartialTranscript(transcript)
+                listenerForSession()?.onPartialTranscript(transcript)
             }
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+        private fun listenerForSession(): VoiceInputListener? =
+            currentListener.takeIf { generation == sessionGeneration }
+    }
+
+    private companion object {
+        const val TAG = "JarvisVoiceInput"
     }
 }
 
