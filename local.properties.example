@@ -1,0 +1,8 @@
+# Copy this file to local.properties and keep the copy untracked.
+# Use forward slashes on Windows, for example C:/Users/you/AppData/Local/Android/Sdk.
+sdk.dir=/path/to/Android/Sdk
+
+# Reserved for the stateless compressor integration (SOB-9).
+# Do not put real values in this example file.
+jarvis.compressor.baseUrl=https://example.invalid/
+jarvis.compressor.apiKey=replace-locally
