@@ -1,0 +1,41 @@
+# Gradle and Kotlin build data
+.gradle/
+.kotlin/
+build/
+*/build/
+
+# Local Android SDK configuration
+local.properties
+
+# Android Studio and IntelliJ IDEA
+.idea/
+*.iml
+out/
+
+# Android build and native tooling
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing keys and service configuration
+*.jks
+*.keystore
+keystore.properties
+secrets.properties
+google-services.json
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*~
